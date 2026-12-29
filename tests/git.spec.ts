@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { join, normalize, resolve } from 'node:path'
 import {
-  accelArgs, addWorktree, addWorktreeCutout, appendWorktreeExclude, createBranch, cutoutBranchName, deleteBranch, fetchAll, inspectWorktree, isSshEndpoint, listTagNames, probeRepo, probeWorkspaceGit, pushBranch, pushTag, removeWorktree, renameBranch, resolvePushRemote, switchBranch, updateBranch, WORKTREE_EXCLUDE_RULE,
+  addWorktree, addWorktreeCutout, appendWorktreeExclude, createBranch, cutoutBranchName, deleteBranch, fetchAll,
+  inspectWorktree, probeRepo, pushBranch, removeWorktree, renameBranch, switchBranch, updateBranch,
+  WORKTREE_EXCLUDE_RULE,
   type ExcludeSeams, type Exec, type ExecResult,
 } from '../src/git.ts'
-import { FETCH_TIMEOUT_MS, PROBE_TIMEOUT_MS, PUSH_TIMEOUT_MS } from '../src/network.ts'
 
 /** Platform-correct expectation for a scripted POSIX-shaped path. */
 const p = (value: string): string => normalize(value)
@@ -76,13 +77,6 @@ describe('probeRepo', () => {
       { name: 'origin/dev', kind: 'remote' },
       { name: 'upstream/dev', kind: 'remote' },
     ])
-    // The FULL remote view keeps the local twin (origin/main): the git
-    // panel's remote tree lists every remote branch.
-    expect(facts?.remoteBranches).toEqual([
-      { name: 'origin/main', kind: 'remote' },
-      { name: 'origin/dev', kind: 'remote' },
-      { name: 'upstream/dev', kind: 'remote' },
-    ])
     expect(facts?.worktrees).toEqual([
       { path: p('/repo'), branch: 'main', main: true },
       { path: p('/root/repo/feat-x'), branch: 'feat-x', main: false },
@@ -150,7 +144,6 @@ describe('probeRepo', () => {
       { name: 'dev', kind: 'local' },
       { name: 'sync', kind: 'local' },
     ])
-    expect(facts?.remoteBranches).toEqual([])
   })
 
   it('skips the bare leftover ref under refs/remotes (no slash below it)', async () => {
@@ -168,10 +161,6 @@ describe('probeRepo', () => {
     const facts = await probeRepo(exec, '/repo', () => true)
     expect(facts?.branches).toEqual([
       { name: 'main', kind: 'local' },
-      { name: 'origin/dev', kind: 'remote' },
-    ])
-    expect(facts?.remoteBranches).toEqual([
-      { name: 'origin/main', kind: 'remote' },
       { name: 'origin/dev', kind: 'remote' },
     ])
   })
@@ -361,37 +350,6 @@ describe('deleteBranch', () => {
   })
 })
 
-describe('accelArgs', () => {
-  const REWRITE = '-c'
-  const REWRITE_VALUE = 'url.https://gh-proxy.com/https://github.com/.insteadOf=https://github.com/'
-
-  it('emits the per-command rewrite with a normalized prefix', () => {
-    expect(accelArgs('https://gh-proxy.com/')).toEqual([REWRITE, REWRITE_VALUE])
-    // The prefix arrives un-normalized and gains the trailing slash.
-    expect(accelArgs('https://gh-proxy.com')).toEqual([REWRITE, REWRITE_VALUE])
-    expect(accelArgs('  https://mirror.example/prefix  ')).toEqual([REWRITE, 'url.https://mirror.example/prefix/https://github.com/.insteadOf=https://github.com/'])
-  })
-
-  it('accepts the complete rewrite base without duplicating github.com', () => {
-    expect(accelArgs('https://gh-proxy.com/https://github.com/')).toEqual([REWRITE, REWRITE_VALUE])
-    expect(accelArgs('https://gh-proxy.com/https://github.com')).toEqual([REWRITE, REWRITE_VALUE])
-    expect(accelArgs('https://git.tangbai.cc/')).toEqual([
-      REWRITE, 'url.https://git.tangbai.cc/https://github.com/.insteadOf=https://github.com/',
-    ])
-  })
-
-  it('stays empty without a prefix (the switch is off)', () => {
-    expect(accelArgs(undefined)).toEqual([])
-  })
-
-  it('fails safe to no rewrite when the prefix is not a usable URL', () => {
-    expect(accelArgs('gh-proxy.com')).toEqual([])
-    expect(accelArgs('ftp://mirror.example/')).toEqual([])
-    expect(accelArgs('https://mirror.example/a b')).toEqual([])
-    expect(accelArgs('')).toEqual([])
-  })
-})
-
 describe('fetchAll', () => {
   it('fetches every remote with prune at the repository root', async () => {
     const exec = scripted([
@@ -400,51 +358,12 @@ describe('fetchAll', () => {
     await expect(fetchAll(exec, '/repo')).resolves.toBeUndefined()
   })
 
-  it('puts the mirror rewrite in front of the fetch when the prefix is set', async () => {
-    const exec = scripted([
-      { args: ['-c', 'url.https://gh-proxy.com/https://github.com/.insteadOf=https://github.com/', 'fetch', '--all', '--prune'], out: {} },
-    ])
-    await expect(fetchAll(exec, '/repo', 'https://gh-proxy.com')).resolves.toBeUndefined()
-  })
-
-  it('stays a bare fetch without a prefix or with an unusable one', async () => {
-    const bare = scripted([
-      { args: ['fetch', '--all', '--prune'], out: {} },
-    ])
-    await expect(fetchAll(bare, '/repo', undefined)).resolves.toBeUndefined()
-    const unusable = scripted([
-      { args: ['fetch', '--all', '--prune'], out: {} },
-    ])
-    await expect(fetchAll(unusable, '/repo', 'gh-proxy.com')).resolves.toBeUndefined()
-  })
-
   it('surfaces a network refusal', async () => {
     const exec = scripted([
       { args: ['fetch', '--all', '--prune'],
         out: { code: 128, stderr: 'fatal: unable to access \'https://example.com/repo.git\': Could not resolve host\n' } },
     ])
     await expect(fetchAll(exec, '/repo')).rejects.toThrow('Could not resolve host')
-  })
-
-  it('falls back to the direct URL when the mirror refuses the fetch', async () => {
-    // A mirror answers 401 for a private repo and 5xx on a bad day; neither
-    // is a verdict on the repository, so the read retries without the rewrite.
-    const exec = scripted([
-      { args: ['-c', 'url.https://gh-proxy.com/.insteadOf=https://github.com/', 'fetch', '--all', '--prune'],
-        out: { code: 128, stderr: "fatal: could not read Username for 'https://gh-proxy.com': terminal prompts disabled\n" } },
-      { args: ['fetch', '--all', '--prune'], out: { stdout: '' } },
-    ])
-    await expect(fetchAll(exec, '/repo', 'https://gh-proxy.com')).resolves.toBeUndefined()
-  })
-
-  it('reports the direct failure once both the mirror and the direct URL fail', async () => {
-    const exec = scripted([
-      { args: ['-c', 'url.https://gh-proxy.com/.insteadOf=https://github.com/', 'fetch', '--all', '--prune'],
-        out: { code: 128, stderr: 'fatal: unable to access: Recv failure: Connection was reset\n' } },
-      { args: ['fetch', '--all', '--prune'],
-        out: { code: 128, stderr: 'fatal: unable to access: Could not resolve host: github.com\n' } },
-    ])
-    await expect(fetchAll(exec, '/repo', 'https://gh-proxy.com')).rejects.toThrow('Could not resolve host')
   })
 })
 
@@ -471,17 +390,6 @@ describe('updateBranch', () => {
     expect(await updateBranch(exec, '/repo')).toEqual({ branch: 'main', updated: false })
   })
 
-  it('carries the mirror rewrite into the fetch phase only, never the merge', async () => {
-    const exec = scripted([
-      { args: ['-c', 'url.https://gh-proxy.com/https://github.com/.insteadOf=https://github.com/', 'fetch', '--all', '--prune'] },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'aaa111\n' } },
-      { args: ['merge', '--ff-only', '@{u}'], out: { stdout: 'Already up to date.\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'aaa111\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-    ])
-    expect(await updateBranch(exec, '/repo', 'https://gh-proxy.com/')).toEqual({ branch: 'main', updated: false })
-  })
-
   it('surfaces a fast-forward refusal on a diverged branch', async () => {
     const exec = scripted([
       { args: ['fetch', '--all', '--prune'] },
@@ -494,344 +402,42 @@ describe('updateBranch', () => {
 })
 
 describe('pushBranch', () => {
-  it('lets git push report a missing upstream instead of failing in the probe', async () => {
+  it('pushes the current branch and reports whether the remote ref moved', async () => {
     const exec = scripted([
+      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
+      { args: ['rev-parse', '@{u}'], out: { stdout: 'aaa\n' } },
+      { args: ['push'], out: { stdout: 'Everything up-to-date\n' } },
+      { args: ['rev-parse', '@{u}'], out: { stdout: 'bbb\n' } },
+    ])
+    expect(await pushBranch(exec, '/repo')).toEqual({ branch: 'main', pushed: true })
+  })
+
+  it('reports no-op when the upstream already matched', async () => {
+    const exec = scripted([
+      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
+      { args: ['rev-parse', '@{u}'], out: { stdout: 'aaa\n' } },
+      { args: ['push'], out: {} },
+      { args: ['rev-parse', '@{u}'], out: { stdout: 'aaa\n' } },
+    ])
+    expect(await pushBranch(exec, '/repo')).toEqual({ branch: 'main', pushed: false })
+  })
+
+  it('lets git push report a missing upstream', async () => {
+    const exec = scripted([
+      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
       { args: ['rev-parse', '@{u}'], out: { code: 128, stderr: 'fatal: no upstream configured\n' } },
       { args: ['push'], out: { code: 128, stdout: 'fatal: current branch has no upstream branch\n' } },
     ])
     await expect(pushBranch(exec, '/repo')).rejects.toThrow('fatal: current branch has no upstream branch')
   })
 
-  it('resolves and probes the PUSH URL before any object moves', async () => {
-    const argvs: string[][] = []
-    const exec: Exec = async (_file, args) => {
-      argvs.push([...args])
-      if (args[0] === 'remote') return { code: 0, stdout: 'https://push.example/r.git\n', stderr: '' }
-      if (args[0] === 'branch') return { code: 0, stdout: 'main\n', stderr: '' }
-      if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') return { code: 0, stdout: 'origin/main\n', stderr: '' }
-      if (args[0] === 'rev-parse') return { code: 0, stdout: 'abc\n', stderr: '' }
-      return { code: 0, stdout: '', stderr: '' }
-    }
-    await pushBranch(exec, '/repo')
-    // A remote may configure a separate pushurl; probing the fetch URL would
-    // validate a host the push never talks to.
-    const probe = argvs.find(args => args[0] === 'ls-remote')
-    expect(probe).toEqual(['ls-remote', '--heads', 'https://push.example/r.git'])
-    const probeAt = argvs.findIndex(args => args[0] === 'ls-remote')
-    const pushAt = argvs.findIndex(args => args[0] === 'push')
-    expect(probeAt).toBeGreaterThanOrEqual(0)
-    expect(probeAt).toBeLessThan(pushAt)
-  })
-
-  it('fails on the probe instead of attempting the push when the host is unreachable', async () => {
-    // The scripted executor throws on an unexpected call, so a push after the
-    // failed probe would fail the test on its own.
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'https://github.com/o/r.git'], out: { code: 128, stderr: 'fatal: unable to access: Recv failure: Connection was reset\n' } },
-    ])
-    await expect(pushBranch(exec, '/repo')).rejects.toThrow('Connection was reset')
-  })
-
-  it('reports a timed-out push that landed, instead of an error', async () => {
-    // A killed push carries no verdict: the remote may have applied it. One
-    // ls-remote settles it, and a match means the push succeeded.
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'https://github.com/o/r.git'], out: { stdout: '' } },
-      { args: ['push'], out: { code: 1, timedOut: true, errorMessage: 'Command failed: git push' } },
-      { args: ['ls-remote', '--refs', 'https://github.com/o/r.git', 'refs/heads/main'], out: { stdout: 'abc\trefs/heads/main\n' } },
-    ])
-    expect(await pushBranch(exec, '/repo')).toEqual({ branch: 'main', pushed: true, note: 'timed-out-but-landed' })
-  })
-
-  it('still reports a timed-out push whose remote ref did not move', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'https://github.com/o/r.git'], out: { stdout: '' } },
-      { args: ['push'], out: { code: 1, timedOut: true, errorMessage: 'Command failed: git push' } },
-      { args: ['ls-remote', '--refs', 'https://github.com/o/r.git', 'refs/heads/main'], out: { stdout: 'def\trefs/heads/main\n' } },
-    ])
-    await expect(pushBranch(exec, '/repo')).rejects.toThrow('Command failed: git push')
-  })
-
   it('uses the process error when a failed command has no output', async () => {
     const exec = scripted([
+      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
       { args: ['rev-parse', '@{u}'], out: { code: 128, stderr: 'fatal: no upstream configured\n' } },
       { args: ['push'], out: { code: 1, errorMessage: 'spawn git ENOENT' } },
     ])
     await expect(pushBranch(exec, '/repo')).rejects.toThrow('spawn git ENOENT')
-  })
-
-  it('gives the push its wide budget and the probe the short one', async () => {
-    // A slow-link push outruns the local 20s default, and a killed push may
-    // have already updated the remote refs; the probe exists to fail FAST,
-    // so it must never inherit the push budget.
-    const budgets: { call: string; timeoutMs?: number }[] = []
-    const exec: Exec = async (_file, args, options) => {
-      budgets.push({ call: args.join(' '), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) })
-      if (args[0] === 'remote') return { code: 0, stdout: 'https://github.com/o/r.git\n', stderr: '' }
-      if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') return { code: 0, stdout: 'origin/main\n', stderr: '' }
-      return { code: 0, stdout: 'abc\n', stderr: '' }
-    }
-    await pushBranch(exec, '/repo')
-    const probe = budgets.find(item => item.call.startsWith('ls-remote'))
-    const push = budgets.find(item => item.call === 'push')
-    expect(push?.timeoutMs).toBe(PUSH_TIMEOUT_MS)
-    expect(probe?.timeoutMs).toBe(PROBE_TIMEOUT_MS)
-    // The local @{u} probe stays on the local default.
-    expect(budgets[0]?.timeoutMs).toBeUndefined()
-  })
-
-  it('never injects the mirror rewrite: pushes stay direct, even accelerated', async () => {
-    // Public accelerators have no receive-pack, and rewriting the push would
-    // hand the pushed content to a third party. The injection point does not
-    // exist on this path — assert every argv stays bare.
-    const argvs: string[][] = []
-    const exec: Exec = async (_file, args) => {
-      argvs.push([...args])
-      return { code: 0, stdout: 'abc\n', stderr: '' }
-    }
-    await pushBranch(exec, '/repo')
-    for (const args of argvs) {
-      expect(args).not.toContain('-c')
-    }
-    expect(argvs.find(args => args[0] === 'push')).toEqual(['push'])
-  })
-
-  it('routes the probe and the push through the same channel argv', async () => {
-    const argvs: string[][] = []
-    const exec: Exec = async (_file, args) => {
-      argvs.push([...args])
-      if (args[0] === 'remote') return { code: 0, stdout: 'https://github.com/o/r.git\n', stderr: '' }
-      if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') return { code: 0, stdout: 'origin/main\n', stderr: '' }
-      return { code: 0, stdout: 'abc\n', stderr: '' }
-    }
-    await pushBranch(exec, '/repo', [], { channelArgs: ['-c', 'http.proxy=http://127.0.0.1:7890'] })
-    const routed = argvs.filter(args => args.includes('-c'))
-    // Two -c pairs precede every subcommand, so the command sits at index 2.
-    expect(routed.map(args => args.slice(2)[0])).toEqual(['ls-remote', 'push'])
-    for (const args of routed) {
-      expect(args.slice(0, 2)).toEqual(['-c', 'http.proxy=http://127.0.0.1:7890'])
-    }
-  })
-})
-
-describe('listTagNames', () => {
-  it('lists the local tag names, dropping the blank tail line', async () => {
-    const exec = scripted([
-      { args: ['for-each-ref', 'refs/tags', '--format=%(refname:short)'], out: { stdout: 'v1.0.6\nv1/release\n' } },
-    ])
-    expect(await listTagNames(exec, '/repo')).toEqual(['v1.0.6', 'v1/release'])
-  })
-
-  it('answers an empty list for a repository with no tags', async () => {
-    const exec = scripted([
-      { args: ['for-each-ref', 'refs/tags', '--format=%(refname:short)'], out: { stdout: '' } },
-    ])
-    expect(await listTagNames(exec, '/repo')).toEqual([])
-  })
-})
-
-describe('resolvePushRemote', () => {
-  it('takes the checked-out branch upstream remote', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-    ])
-    expect(await resolvePushRemote(exec, '/repo')).toEqual({ ok: true, remote: 'origin' })
-  })
-
-  it('falls back to remote.pushDefault when the branch has no upstream', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
-        out: { code: 128, stderr: 'fatal: no upstream configured for branch' } },
-      { args: ['config', '--get', 'remote.pushDefault'], out: { stdout: 'fork\n' } },
-    ])
-    expect(await resolvePushRemote(exec, '/repo')).toEqual({ ok: true, remote: 'fork' })
-  })
-
-  it('falls back to the only remote there is', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
-        out: { code: 128, stderr: 'fatal: HEAD does not point to a branch' } },
-      { args: ['config', '--get', 'remote.pushDefault'], out: { code: 1 } },
-      { args: ['remote'], out: { stdout: 'origin\n' } },
-    ])
-    expect(await resolvePushRemote(exec, '/repo')).toEqual({ ok: true, remote: 'origin' })
-  })
-
-  it('refuses to guess between several remotes', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
-        out: { code: 128, stderr: 'fatal: HEAD does not point to a branch' } },
-      { args: ['config', '--get', 'remote.pushDefault'], out: { code: 1 } },
-      { args: ['remote'], out: { stdout: 'origin\nupstream\n' } },
-    ])
-    const choice = await resolvePushRemote(exec, '/repo')
-    expect(choice.ok).toBe(false)
-    expect(choice.ok ? '' : choice.message).toContain('multiple remotes (origin, upstream)')
-    expect(choice.ok ? '' : choice.message).toContain('remote.pushDefault')
-  })
-
-  it('reports a repository with no remote at all', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
-        out: { code: 128, stderr: 'fatal: HEAD does not point to a branch' } },
-      { args: ['config', '--get', 'remote.pushDefault'], out: { code: 1 } },
-      { args: ['remote'], out: { stdout: '\n' } },
-    ])
-    const choice = await resolvePushRemote(exec, '/repo')
-    expect(choice.ok).toBe(false)
-    expect(choice.ok ? '' : choice.message).toContain('no remote to push the tag to')
-  })
-})
-
-describe('pushTag', () => {
-  it('pushes the one refspec, explicitly named on both sides', async () => {
-    const argvs: string[][] = []
-    const exec: Exec = async (_file, args) => {
-      argvs.push([...args])
-      if (args[0] === 'rev-parse') return { code: 0, stdout: 'aaaa\n', stderr: '' }
-      if (args[0] === 'ls-remote') return { code: 0, stdout: '', stderr: '' }
-      return { code: 0, stdout: '', stderr: '' }
-    }
-    const outcome = await pushTag(exec, '/repo', 'v1.0.6', 'origin')
-    expect(outcome).toEqual({ tag: 'v1.0.6', remote: 'origin', pushed: true })
-    expect(argvs).toEqual([
-      ['rev-parse', '--verify', 'refs/tags/v1.0.6'],
-      ['ls-remote', '--refs', 'origin', 'refs/tags/v1.0.6'],
-      ['push', 'origin', 'refs/tags/v1.0.6:refs/tags/v1.0.6'],
-    ])
-    // No force, no mirror rewrite: a menu click publishes one tag, never
-    // overwrites a tag someone else already published.
-    for (const args of argvs) {
-      expect(args).not.toContain('--force')
-      expect(args).not.toContain('-f')
-      expect(args).not.toContain('-c')
-    }
-  })
-
-  it('skips the push when the remote already carries the same tag object', async () => {
-    // The scripted executor throws on an unexpected call, so a third call
-    // (the push) fails the test on its own.
-    const exec = scripted([
-      { args: ['rev-parse', '--verify', 'refs/tags/v1.0.6'], out: { stdout: 'aaaa\n' } },
-      { args: ['ls-remote', '--refs', 'origin', 'refs/tags/v1.0.6'],
-        out: { stdout: 'aaaa\trefs/tags/v1.0.6\n' } },
-    ])
-    expect(await pushTag(exec, '/repo', 'v1.0.6', 'origin'))
-      .toEqual({ tag: 'v1.0.6', remote: 'origin', pushed: false })
-  })
-
-  it('compares the ANNOTATED tag object, not the commit it peels to', async () => {
-    // An annotated tag's own object id is what both sides report: a remote
-    // carrying the same tag object is up to date even though `^{}` differs.
-    const exec = scripted([
-      { args: ['rev-parse', '--verify', 'refs/tags/v1.0.6'], out: { stdout: 'tagobj\n' } },
-      { args: ['ls-remote', '--refs', 'origin', 'refs/tags/v1.0.6'],
-        out: { stdout: 'tagobj\trefs/tags/v1.0.6\n' } },
-    ])
-    expect(await pushTag(exec, '/repo', 'v1.0.6', 'origin')).toMatchObject({ pushed: false })
-  })
-
-  it("surfaces git's refusal when the remote tag points somewhere else", async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '--verify', 'refs/tags/v1.0.6'], out: { stdout: 'aaaa\n' } },
-      { args: ['ls-remote', '--refs', 'origin', 'refs/tags/v1.0.6'],
-        out: { stdout: 'bbbb\trefs/tags/v1.0.6\n' } },
-      { args: ['push', 'origin', 'refs/tags/v1.0.6:refs/tags/v1.0.6'],
-        out: { code: 1, stderr: 'error: failed to push some refs\nhint: the tag already exists in the remote' } },
-    ])
-    await expect(pushTag(exec, '/repo', 'v1.0.6', 'origin'))
-      .rejects.toThrow('already exists in the remote')
-  })
-
-  it('gives the probe the short budget and the push the wide one', async () => {
-    const budgets: { call: string; timeoutMs?: number }[] = []
-    const exec: Exec = async (_file, args, options) => {
-      budgets.push({ call: args.join(' '), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) })
-      if (args[0] === 'rev-parse') return { code: 0, stdout: 'aaaa\n', stderr: '' }
-      return { code: 0, stdout: '', stderr: '' }
-    }
-    await pushTag(exec, '/repo', 'v1.0.6', 'origin')
-    expect(budgets[0]?.timeoutMs).toBeUndefined()
-    expect(budgets[1]?.timeoutMs).toBe(PROBE_TIMEOUT_MS)
-    expect(budgets[2]?.timeoutMs).toBe(PUSH_TIMEOUT_MS)
-  })
-})
-
-describe('probeWorkspaceGit', () => {
-  /** Platform-real directory shapes — Windows runs get drive-qualified paths. */
-  const REPO = resolve('/repo')
-  const WT = resolve('/wt/feat-x')
-  /** Git porcelain prints forward slashes even on Windows. */
-  const slashes = (value: string): string => value.replace(/\\/g, '/')
-  /** The one combined rev-parse the probe issues (toplevel / common dir / branch). */
-  const COMBINED = ['rev-parse', '--show-toplevel', '--git-common-dir', '--abbrev-ref', 'HEAD'] as const
-
-  it('marks a main checkout main and reports its branch', async () => {
-    const exec = scripted([
-      { args: COMBINED, out: { stdout: `${slashes(REPO)}\n.git\nmain\n` } },
-    ])
-    expect(await probeWorkspaceGit(exec, REPO)).toEqual({
-      repoRoot: REPO, repoName: 'repo', branch: 'main', main: true,
-    })
-  })
-
-  it('groups a linked worktree under the main repository its common dir names', async () => {
-    const exec = scripted([
-      // GIT_COMMON_DIR of a linked worktree is the path back to the SHARED
-      // `<repo>/.git` — real git often prints it relative to the worktree.
-      { args: COMBINED, out: { stdout: `${slashes(WT)}\n../../repo/.git\nfeat-x\n` } },
-    ])
-    // Same grouping key as the main checkout probe above: both resolve the
-    // common dir to `<REPO>/.git`, both answer repoRoot REPO.
-    expect(await probeWorkspaceGit(exec, WT)).toEqual({
-      repoRoot: REPO, repoName: 'repo', branch: 'feat-x', main: false,
-    })
-  })
-
-  it('normalizes a detached or unborn HEAD to a null branch', async () => {
-    // `--abbrev-ref HEAD` answers git's synthetic HEAD for a detached or
-    // unborn checkout — the same state `branch --show-current` reported as
-    // empty, and the probe maps both to null.
-    const exec = scripted([
-      { args: COMBINED, out: { stdout: `${slashes(REPO)}\n.git\nHEAD\n` } },
-    ])
-    expect((await probeWorkspaceGit(exec, REPO))?.branch).toBeNull()
-  })
-
-  it('answers undefined outside any git repository', async () => {
-    const exec = scripted([
-      { args: COMBINED, out: { code: 128, stderr: 'fatal: not a git repository\n' } },
-    ])
-    expect(await probeWorkspaceGit(exec, '/plain')).toBeUndefined()
-  })
-
-  it('answers undefined when the combined rev-parse fails', async () => {
-    const exec = scripted([
-      { args: COMBINED, out: { code: 128, stderr: 'fatal: bad revision\n' } },
-    ])
-    expect(await probeWorkspaceGit(exec, REPO)).toBeUndefined()
-  })
-
-  it('answers undefined when git traversed up to an ancestor repository', async () => {
-    const exec = scripted([
-      { args: COMBINED, out: { stdout: `${slashes(REPO)}\n.git\nmain\n` } },
-    ])
-    expect(await probeWorkspaceGit(exec, resolve(REPO, 'subfolder'))).toBeUndefined()
   })
 })
 
@@ -1003,123 +609,3 @@ describe('appendWorktreeExclude', () => {
   })
 })
 
-describe('network channel fallback', () => {
-  const PIN = ['-c', 'http.curloptResolve=github.com:443:140.82.114.3']
-
-  it('moves a write to the fallback channel only when the direct probe hit a reachability failure', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'https://github.com/o/r.git'], out: { code: 128, stderr: 'fatal: unable to access: Recv failure: Connection was reset\n' } },
-      { args: PIN, out: { stdout: '' } },
-      { args: [...PIN, 'push'], out: { stdout: '' } },
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'def\n' } },
-    ])
-    const asked: string[] = []
-    const outcome = await pushBranch(exec, '/repo', [], {
-      fallbackChannels: [async endpoint => {
-        asked.push(endpoint)
-        return PIN
-      }],
-    })
-    expect(asked).toEqual(['https://github.com/o/r.git'])
-    expect(outcome).toEqual({ branch: 'main', pushed: true })
-  })
-
-  it('never asks for another channel when the failure is about state, not reachability', async () => {
-    // A missing credential is not fixed by a different IP; asking would only
-    // replace a precise message with a second identical one.
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'https://github.com/o/r.git'], out: { code: 128, stderr: "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n" } },
-    ])
-    const asked: string[] = []
-    await expect(pushBranch(exec, '/repo', [], {
-      fallbackChannels: [async endpoint => {
-        asked.push(endpoint)
-        return PIN
-      }],
-    })).rejects.toThrow('terminal prompts disabled')
-    expect(asked).toEqual([])
-  })
-
-  it('keeps the direct error when no fallback channel can reach the endpoint either', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'https://github.com/o/r.git'], out: { code: 128, stderr: 'Connection was reset\n' } },
-      { args: PIN, out: { code: 128, stderr: 'Failed to connect\n' } },
-    ])
-    // With several channels, none of them working is still just the direct
-    // path being unreachable: the fallback attempts must not overwrite the
-    // error the user can act on.
-    await expect(pushBranch(exec, '/repo', [], { fallbackChannels: [async () => PIN] }))
-      .rejects.toThrow('Connection was reset')
-  })
-
-  it('retries a failed fetch once on the fallback channel and nowhere else', async () => {
-    // Reading is idempotent; the retry cannot duplicate anything, and the
-    // second attempt still has to go through the same '-c' argv.
-    const exec = scripted([
-      { args: ['fetch', '--all', '--prune'], out: { code: 128, stderr: 'fatal: unable to access: Recv failure: Connection was reset\n' } },
-      { args: ['remote'], out: { stdout: 'origin\n' } },
-      { args: ['remote', 'get-url', 'origin'], out: { stdout: 'https://github.com/o/r.git\n' } },
-      { args: [...PIN, 'fetch', '--all', '--prune'], out: { stdout: '' } },
-    ])
-    await fetchAll(exec, '/repo', undefined, [], { fallbackChannels: [async () => PIN] })
-  })
-
-  it('does not retry a fetch that failed for a reason a channel cannot fix', async () => {
-    const exec = scripted([
-      { args: ['fetch', '--all', '--prune'], out: { code: 128, stderr: "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n" } },
-    ])
-    await expect(fetchAll(exec, '/repo', undefined, [], { fallbackChannels: [async () => PIN] }))
-      .rejects.toThrow('terminal prompts disabled')
-  })
-
-  it('explains an SSH remote instead of probing channels that cannot apply', async () => {
-    const exec = scripted([
-      { args: ['fetch', '--all', '--prune'], out: { code: 128, stderr: 'fatal: unable to access: Could not resolve host: github.com\n' } },
-      { args: ['remote'], out: { stdout: 'origin\n' } },
-      { args: ['remote', 'get-url', 'origin'], out: { stdout: 'git@github.com:o/r.git\n' } },
-    ])
-    await expect(fetchAll(exec, '/repo', undefined, [], { fallbackChannels: [async () => PIN] }))
-      .rejects.toThrow('SSH remote')
-  })
-  it('names the SSH remote on a failed push probe instead of switching channels', async () => {
-    const exec = scripted([
-      { args: ['rev-parse', '@{u}'], out: { stdout: 'abc\n' } },
-      { args: ['branch', '--show-current'], out: { stdout: 'main\n' } },
-      { args: ['rev-parse', 'HEAD'], out: { stdout: 'abc\n' } },
-      { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], out: { stdout: 'origin/main\n' } },
-      { args: ['remote', 'get-url', '--push', 'origin'], out: { stdout: 'git@github.com:o/r.git\n' } },
-      { args: ['ls-remote', '--heads', 'git@github.com:o/r.git'],
-        out: { code: 128, stderr: 'fatal: Could not read from remote repository.\n' } },
-    ])
-    await expect(pushBranch(exec, '/repo', [], { fallbackChannels: [async () => PIN] }))
-      .rejects.toThrow('SSH remote')
-  })
-})
-
-describe('isSshEndpoint', () => {
-  it('recognizes ssh:// and scp-style remotes', () => {
-    expect(isSshEndpoint('ssh://git@github.com/o/r.git')).toBe(true)
-    expect(isSshEndpoint('git@github.com:o/r.git')).toBe(true)
-    expect(isSshEndpoint('github.com:o/r.git')).toBe(false)
-  })
-
-  it('leaves https remotes and undefined alone', () => {
-    expect(isSshEndpoint('https://github.com/o/r.git')).toBe(false)
-    expect(isSshEndpoint(undefined)).toBe(false)
-  })
-})

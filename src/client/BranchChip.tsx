@@ -65,8 +65,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom'
 import {
   Button, IconBranchOutlineRegular, Toast,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: merges SessionStandardProps / GlobalStandardProps (`sessionId`,
 // `useSessions`) into the input-left runtime kit.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -734,9 +734,6 @@ export function BranchChipDock({ sessionId, useSessions, useSession, adoptWorktr
       await adoptWorktree(result.path)
     } catch (cause) {
       return cause instanceof Error ? cause.message : String(cause)
-    }
-    if (result.fetchWarning !== undefined) {
-      pushToast(t('fetchWarning', { message: result.fetchWarning }))
     }
     if (result.excludeWarning !== undefined) {
       pushToast(t('excludeWarning', { message: result.excludeWarning }))

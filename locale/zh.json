@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "git 分支管理",
-    "description": "在对话框提供 git 分支管理以及代码推送、拉取功能"
+    "title": "git 分支与 worktree 管理",
+    "description": "在输入框管理 git 分支与 worktree：切换、新建、重命名、删除、提取、更新、推送，以及工作树隔离会话。"
   }
 }

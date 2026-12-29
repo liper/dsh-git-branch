@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject } from '../src/client/index.ts'
-import type { CardActions, CardStore } from '../src/client/card-form.ts'
 import type { BranchChipInjected } from '../src/client/slots.ts'
 import { ROUTE_EXISTS, ROUTE_REMOVE } from '../src/wire.ts'
 
@@ -268,61 +267,5 @@ describe('client apply', () => {
 
     await expect(face.removeWorktree('/repo/.dsh/gitworktree/feat', false)).rejects.toThrow('dirty worktree')
     expect(ctx.deletedWorkspaces).toEqual([])
-  })
-
-  it('registers the bundle configuration card keyed by the package name', () => {
-    const ctx = new FakeCtx()
-    apply(ctx as never)
-    expect(ctx.slotNames).toContain('plugins.bundle.config')
-    const options = ctx.registrationOf('plugins.bundle.config')
-    expect(options.key).toBe('dsh-git-branch-manage')
-    // The injected face carries the manager dialog and the form actions —
-    // and no directory picker anymore (the legacy root is read-only).
-    const face = options.inject as () => Record<string, unknown>
-    const injected = face()
-    expect(injected.manager).toBeDefined()
-    expect('pickDirectory' in injected).toBe(false)
-  })
-
-  it('reads and writes settings through the installed Host entry', async () => {
-    const ctx = new FakeCtx()
-    apply(ctx as never)
-    const options = ctx.registrationOf('plugins.bundle.config')
-    const face = (options.inject as () => CardActions & { hooks: { gitWorktreeCard: CardStore } })()
-
-    expect(face.hooks.gitWorktreeCard.getSnapshot()).toMatchObject({
-      available: true,
-      writable: true,
-      rootDir: '/scope/root',
-    })
-    await face.setFetchBeforeCreate(true)
-    expect(ctx.configWrites).toEqual([
-      { entryId: 'dsh-git-branch', field: 'fetchBeforeCreate', value: true },
-    ])
-  })
-
-  it('follows the Host entry arriving and leaving independently of the legacy namespace', () => {
-    const ctx = new FakeCtx()
-    ctx.servedNamespaces = ['git-worktree']
-    apply(ctx as never)
-    expect(ctx.slotNames).not.toContain('plugins.bundle.config')
-
-    ctx.setServedNamespaces(['git-worktree', 'dsh-git-branch'])
-    expect(ctx.slotNames.filter(name => name === 'plugins.bundle.config')).toHaveLength(1)
-    ctx.setServedNamespaces(['dsh-git-branch'])
-    expect(ctx.slotNames.filter(name => name === 'plugins.bundle.config')).toHaveLength(1)
-
-    ctx.setServedNamespaces(['git-worktree'])
-    expect(ctx.slotNames).not.toContain('plugins.bundle.config')
-    expect(ctx.slotNames).toContain('conversation.input.left')
-  })
-
-  it('leaves no trace while the Host entry is not served', () => {
-    const ctx = new FakeCtx()
-    ctx.servedNamespaces = []
-    apply(ctx as never)
-    expect(ctx.slotNames).not.toContain('plugins.bundle.config')
-    // The chip is namespace-independent and stays.
-    expect(ctx.slotNames).toContain('conversation.input.left')
   })
 })

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "git branch management",
-    "description": "Git branch management in the composer, plus code push and pull."
+    "title": "git branch & worktree management",
+    "description": "Manage git branches and worktrees from the composer: switch, create, rename, delete, fetch, update, push, and isolated worktree sessions."
   }
 }

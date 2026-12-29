@@ -21,11 +21,10 @@ import ts from 'typescript'
 
 /** Client component sources the gate watches. */
 const WATCHED = [
-  'BranchChip.tsx', 'GitWorktreeCard.tsx',
+  'BranchChip.tsx',
   // BranchMenu builds a lot of JSX during render (the row renderers, the
-  // ctxItems array) and WorktreeManagerModal builds its rows the same way
-  // — precisely the shape this gate exists for.
-  'BranchMenu.tsx', 'WorktreeManagerModal.tsx',
+  // ctxItems array) — precisely the shape this gate exists for.
+  'BranchMenu.tsx',
 ] as const
 
 /** One violation: a later-declared const referenced by an earlier JSX const. */
