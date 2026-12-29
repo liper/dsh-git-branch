@@ -1,6 +1,6 @@
 node_modules/
 .pnpm-store/
-# Build output — enters the npm tarball via prepublishOnly, never the repo (see docs/decisions/)
+# Build output — enters the npm tarball via prepublishOnly, never the repo
 lib/
 *.tsbuildinfo
 .DS_Store
@@ -8,8 +8,6 @@ lib/
 .idea/
 .zcode/
 scripts/*.png
-# docs/decisions/ holds the tracked decision records (AGENTS.md) — everything
-# else under docs/ stays out of the repo
 # Local tarballs and CI release assets — the package is built fresh from source
 # by the workflows in .github/workflows/, never carried in the repo
 artifacts/

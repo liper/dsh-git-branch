@@ -27,13 +27,9 @@
 
 覆盖了哪些用例文件、新增多少条、全量是否通过。
 
-**Full Changelog**: https://github.com/GaoHu1997/dsh-git-branch/compare/<prev>...<tag>
+**Full Changelog**: https://github.com/liper/dsh-git-branch/compare/<prev>...<tag>
 ```
 
 按模块分条，每条锚定具体文件路径；写「为什么」而不只是「改了什么」；破坏性变更单独成条并写明迁移方式；不写「详见 compare」「若干修复」这类无信息量的句子。
-
-## 决策记录
-
-非平凡变更须在同一个提交里新增或更新 docs/decisions/ 下的决策记录，规范见 docs/decisions/README.md
 
 无用户明确指令，禁止更新 package.json 的版本号（version 字段）；发版升号由用户发起，且应作独立的 chore 提交。

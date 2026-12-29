@@ -61,4 +61,4 @@
 
 - shell 里的 `git push` 也走插件密钥（环境变量桥，决策 0032）。注：该注入通道在 DeepSeek Harness 宿主中失效，已由 1.1.0 修正（决策 0034）。
 
-更早版本见 [GitHub Releases](https://github.com/GaoHu1997/dsh-git-branch/releases)。
+更早版本见 [GitHub Releases](https://github.com/liper/dsh-git-branch/releases)。
