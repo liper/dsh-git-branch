@@ -2,8 +2,9 @@
  * BranchMenu: the branch picker popup anchored to the composer branch chip.
  * The base Menu primitive exposes neither a height cap nor a search field,
  * so with many branches its portal list fills the viewport — this popup
- * replaces it with an owner-styled card: Menu's card chrome (r20,
- * elevation-prominent hairline, --dsw-specific-menu, see .menuCard;
+ * replaces it with an owner-styled card: Menu's card chrome (--dsw-radius-md
+ * / r12 matching the DSH composer input box, elevation-prominent hairline,
+ * --dsw-specific-menu, see .menuCard;
  * hosts without the token fall back to shadow-lv3) on a
  * portal-fixed posture, with owner requirements baked in:
  *
